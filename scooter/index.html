@@ -250,7 +250,7 @@ const DEF={type:'snor',chime:'ding',autoDl:true,idleLimit:true,quiet:false,ferry
 const settings=Object.assign({},DEF,load('sn_set',{}));
 const saveSet=()=>store('sn_set',settings);
 let places=load('sn_places',[]),recents=load('sn_recent',[]),hist=load('sn_hist',null),trips=load('sn_trips',[]),odo=+load('sn_odo',0)||0;
-const S={pos:null,acc:0,heading:0,speed:0,lastT:0,lastFix:0,dest:null,destName:'',vias:[],viaMarkers:[],routes:[],sel:0,
+const S={startT:Date.now(),pos:null,acc:0,heading:0,speed:0,lastT:0,lastFix:0,dest:null,destName:'',vias:[],viaMarkers:[],routes:[],sel:0,
   shape:[],cum:[],man:[],sum:null,enc:'',limits:[],cams:[],navigating:false,follow:true,idx:0,off:0,lastReroute:0,
   announced:{},camAnn:{},wake:null,busy:false,firstFix:false,snap:null,dTo:null,along:0,mi:0,mode:null,dep:null,
   trip:null,etaF:1,etaS:[],lastOdoPos:null,wx:'',wxKey:'',dl:false,autoStart:false};
@@ -262,7 +262,8 @@ document.body.classList.toggle('glove',settings.glove);
 /* ---------- kaart ---------- */
 function styleUrl(){const h=new Date().getHours();const n=settings.theme==='night'||(settings.theme==='auto'&&(h>=18||h<7));
   return 'https://tiles.openfreemap.org/styles/'+(n?'fiord':'liberty')}
-const map=new maplibregl.Map({container:'map',style:styleUrl(),center:[6.118,51.862],zoom:14,
+const LASTPOS=load('sn_lastpos',null);
+const map=new maplibregl.Map({container:'map',style:styleUrl(),center:LASTPOS?[LASTPOS[1],LASTPOS[0]]:[6.118,51.862],zoom:LASTPOS?16:14,
   attributionControl:{compact:true},pitchWithRotate:true,maxPitch:70});
 map._curStyle=styleUrl();
 const fc=f=>({type:'FeatureCollection',features:f});
@@ -344,11 +345,13 @@ const angDiff=(a,b)=>((b-a+540)%360)-180;
 
 /* ---------- GPS ---------- */
 if('geolocation' in navigator){
+  // snelle eerste plek (wifi/mast of laatst bekende), daarna verfijnt de precieze GPS
+  navigator.geolocation.getCurrentPosition(p=>{if(!S.lastFix)onPos(p,true)},()=>{},{enableHighAccuracy:false,maximumAge:600000,timeout:4000});
   navigator.geolocation.watchPosition(onPos,err=>{if(err.code===1)toast('Geef toestemming voor je locatie (Instellingen → Apps → Locatie → Precies)',5000)},
     {enableHighAccuracy:true,maximumAge:1000,timeout:20000});
 }else toast('Deze browser ondersteunt geen locatie');
 
-function onPos(p){
+function onPos(p,quick){
   const c=p.coords,ll=[c.latitude,c.longitude],now=p.timestamp||Date.now();
   if(S.pos){const d=dist(S.pos,ll),dt=(now-S.lastT)/1000;
     let sp=(c.speed!=null&&!isNaN(c.speed))?c.speed*3.6:(dt>=0.8?(d>(c.accuracy||0)*0.5?d/dt*3.6:0):S.speed);
@@ -368,8 +371,10 @@ function onPos(p){
   }
   if(Date.now()-(S.odoSaved||0)>20000){S.odoSaved=Date.now();store('sn_odo',odo)}
   const sp=Math.round(S.speed);$('spd').textContent=sp;$('spdIdle').textContent=sp;
-  const ga=$('gpsAcc');ga.textContent='GPS ±'+Math.round(S.acc)+' m';ga.classList.remove('hide');ga.classList.toggle('bad',S.acc>50);
-  if(S.acc>500&&!S.warnedAcc){S.warnedAcc=1;toast('Locatie is onnauwkeurig: zet "Precieze locatie" aan in je Android-instellingen',5000)}
+  if(!quick&&S.acc<100)S.precise=true;
+  if(S.acc<100&&Date.now()-(S.posSaved||0)>30000){S.posSaved=Date.now();store('sn_lastpos',[+ll[0].toFixed(5),+ll[1].toFixed(5)])}
+  const ga=$('gpsAcc');ga.textContent=S.precise?'GPS ±'+Math.round(S.acc)+' m':'GPS zoeken… ±'+Math.round(S.acc)+' m';ga.classList.remove('hide');ga.classList.toggle('bad',S.acc>50);
+  if(!quick&&S.precise===undefined&&S.acc>500&&Date.now()-S.startT>20000&&!S.warnedAcc){S.warnedAcc=1;toast('Locatie is onnauwkeurig: zet "Precieze locatie" aan in je Android-instellingen',5000)}
   meMarker.setLngLat([ll[1],ll[0]]).setRotation(S.heading);
   if(!meAdded){meMarker.addTo(map);meAdded=true}
   S.snap=null;
